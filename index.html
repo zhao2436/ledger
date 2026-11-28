@@ -73,7 +73,7 @@
       <div class="drop" id="drop">
         <div style="font-size:34px;line-height:1;margin-bottom:10px">↓</div>
         <div><b>点这里选文件</b>，或把文件拖进来</div>
-        <div style="font-size:12.5px;margin-top:6px">支持微信 / 支付宝的 csv、压缩包 zip，以及本工具的 json 备份</div>
+        <div style="font-size:12.5px;margin-top:6px">支持微信 / 支付宝的 csv、压缩包 zip，以及本工具的 json 备份<br>账单包加密也没关系，会提示你输入解压密码</div>
       </div>
       <input type="file" id="fileInput" multiple accept=".csv,.zip,.json,.txt" hidden>
       <div class="result" id="impResult"></div>
@@ -135,6 +135,18 @@
   </button>
 </nav>
 
+
+<div class="modal" id="pwModal" hidden>
+  <div class="modal-card">
+    <div class="modal-title">这个账单包有密码</div>
+    <div class="note">微信支付会把解压密码发到「微信支付」公众号的那条通知里，复制过来粘贴即可。</div>
+    <input id="pwInput" class="pw-input" type="text" autocomplete="off" autocapitalize="off" placeholder="粘贴解压密码">
+    <div class="modal-actions">
+      <button class="btn" id="pwCancel">取消</button>
+      <button class="btn primary" id="pwOk">解锁</button>
+    </div>
+  </div>
+</div>
 <div class="toast" id="toast"></div>
 <script src="parser.js"></script>
 <script src="app.js"></script>

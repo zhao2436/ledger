@@ -203,6 +203,37 @@
   }
 
   // ---------- ZIP ----------
+  const CRC_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+
+  // 传统 ZipCrypto 解密：微信 / 支付宝的加密账单就是这个格式
+  function zipCryptoDecrypt(data, password) {
+    let k0 = 0x12345678, k1 = 0x23456789, k2 = 0x34567890;
+    const upd = (b) => {
+      k0 = ((k0 >>> 8) ^ CRC_TABLE[(k0 ^ b) & 0xff]) >>> 0;
+      k1 = (k1 + (k0 & 0xff)) >>> 0;
+      k1 = (Math.imul(k1, 134775813) + 1) >>> 0;
+      k2 = ((k2 >>> 8) ^ CRC_TABLE[(k2 ^ (k1 >>> 24)) & 0xff]) >>> 0;
+    };
+    for (const b of new TextEncoder().encode(password)) upd(b);
+    const out = new Uint8Array(data.length);
+    for (let i = 0; i < data.length; i++) {
+      const t = (k2 | 2) & 0xffff;
+      const c = ((t * (t ^ 1)) >>> 8) & 0xff;
+      const p = data[i] ^ c;
+      out[i] = p;
+      upd(p);
+    }
+    return out;
+  }
+
   function findEOCD(dv, len) {
     for (let i = len - 22; i >= Math.max(0, len - 66000); i--) {
       if (dv.getUint32(i, true) === 0x06054b50) return i;
@@ -218,16 +249,18 @@
     return new Uint8Array(await new Response(stream).arrayBuffer());
   }
 
-  async function unzip(buffer) {
+  async function unzip(buffer, password) {
     const u8 = new Uint8Array(buffer);
     const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
     const eocd = findEOCD(dv, u8.length);
     if (eocd < 0) throw new Error("不是有效的 zip 文件");
     const count = dv.getUint16(eocd + 10, true);
     let p = dv.getUint32(eocd + 16, true);
-    const files = [];
+
+    const entries = [];
     for (let i = 0; i < count; i++) {
       if (dv.getUint32(p, true) !== 0x02014b50) break;
+      const flags = dv.getUint16(p + 8, true);
       const method = dv.getUint16(p + 10, true);
       const compSize = dv.getUint32(p + 20, true);
       const nameLen = dv.getUint16(p + 28, true);
@@ -241,22 +274,46 @@
         name = new TextDecoder("gbk").decode(u8.subarray(p + 46, p + 46 + nameLen));
       }
       p += 46 + nameLen + extraLen + commentLen;
-      if (!/\.(csv|txt)$/i.test(name)) continue;
+      if (/\/$/.test(name)) continue;
       const lNameLen = dv.getUint16(localOff + 26, true);
       const lExtraLen = dv.getUint16(localOff + 28, true);
       const start = localOff + 30 + lNameLen + lExtraLen;
-      const data = u8.subarray(start, start + compSize);
-      files.push({ name, method, data });
+      entries.push({
+        name,
+        method,
+        encrypted: (flags & 1) !== 0,
+        raw: u8.subarray(start, start + compSize),
+      });
     }
+
     const out = [];
-    for (const f of files) {
-      out.push({ name: f.name, bytes: f.method === 0 ? f.data : await inflateRaw(f.data) });
+    for (const e of entries) {
+      if (e.encrypted && !password) {
+        out.push({ name: e.name, encrypted: true, bytes: null });
+        continue;
+      }
+      let data = e.raw;
+      if (e.encrypted) data = zipCryptoDecrypt(data, password).subarray(12);
+      try {
+        out.push({
+          name: e.name,
+          encrypted: e.encrypted,
+          bytes: e.method === 0 ? data : await inflateRaw(data),
+        });
+      } catch (err) {
+        if (e.encrypted) {
+          const ex = new Error("解压密码不对");
+          ex.code = "PASSWORD_WRONG";
+          throw ex;
+        }
+        throw err;
+      }
     }
     return out;
   }
 
   // ---------- 对外入口 ----------
-  async function parseBuffer(name, buffer) {
+  async function parseBuffer(name, buffer, password) {
     const lower = name.toLowerCase();
     if (lower.endsWith(".json")) {
       const data = JSON.parse(decodeBytes(buffer));
@@ -275,10 +332,30 @@
       };
     }
     if (lower.endsWith(".zip")) {
-      const files = await unzip(buffer);
-      if (!files.length) throw new Error("zip 里没找到 csv 文件");
+      const entries = await unzip(buffer, password);
+      const csvs = entries.filter((e) => /\.(csv|txt)$/i.test(e.name));
+
+      if (!csvs.length) {
+        const pdfs = entries.filter((e) => /\.pdf$/i.test(e.name));
+        if (pdfs.length) {
+          const err = new Error("这个压缩包里是 PDF（交易明细证明），不是 csv。请在微信里改用「用于个人对账」导出。");
+          err.code = "PDF_ONLY";
+          throw err;
+        }
+        throw new Error("压缩包里没找到 csv 文件");
+      }
+      if (csvs.every((e) => !e.bytes)) {
+        const err = new Error("这个账单包设了密码");
+        err.code = "NEED_PASSWORD";
+        throw err;
+      }
       const results = [];
-      for (const f of files) {
+      for (const f of csvs) {
+        if (!f.bytes) {
+          const err = new Error("这个账单包设了密码");
+          err.code = "NEED_PASSWORD";
+          throw err;
+        }
         results.push(toTransactions(parseCSV(decodeBytes(f.bytes)), f.name));
       }
       return { results };
@@ -288,6 +365,6 @@
 
   global.BillParser = {
     CATS, RULES, autoCat, baseCat, isRefund,
-    parseCSV, toTransactions, unzip, parseBuffer, decodeBytes, parseAmount, normalizeTime,
+    parseCSV, toTransactions, unzip, parseBuffer, decodeBytes, parseAmount, normalizeTime, zipCryptoDecrypt,
   };
 })(typeof window !== "undefined" ? window : globalThis);

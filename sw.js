@@ -1,4 +1,4 @@
-const CACHE = "ledger-v1";
+const CACHE = "ledger-v2";
 const ASSETS = [
   "./", "./index.html", "./style.css", "./parser.js", "./app.js",
   "./manifest.webmanifest", "./icon.svg", "./icon-180.png", "./icon-512.png",

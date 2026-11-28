@@ -283,6 +283,63 @@
     return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
 
+  /* ---------------- 密码弹窗 ---------------- */
+  function askPassword(hint) {
+    return new Promise((resolve) => {
+      const modal = $("#pwModal");
+      const input = $("#pwInput");
+      const okBtn = $("#pwOk");
+      const cancelBtn = $("#pwCancel");
+      modal.querySelector(".note").textContent = hint ||
+        "微信支付会把解压密码发到「微信支付」公众号的那条通知里，复制过来粘贴即可。";
+      input.value = "";
+      modal.hidden = false;
+      setTimeout(() => input.focus(), 60);
+      const finish = (val) => {
+        modal.hidden = true;
+        okBtn.removeEventListener("click", onOk);
+        cancelBtn.removeEventListener("click", onCancel);
+        input.removeEventListener("keydown", onKey);
+        resolve(val);
+      };
+      const onOk = () => finish(input.value.trim() || null);
+      const onCancel = () => finish(null);
+      const onKey = (e) => {
+        if (e.key === "Enter") onOk();
+        if (e.key === "Escape") onCancel();
+      };
+      okBtn.addEventListener("click", onOk);
+      cancelBtn.addEventListener("click", onCancel);
+      input.addEventListener("keydown", onKey);
+    });
+  }
+
+  async function parseWithPassword(file) {
+    const buf = new Uint8Array(await file.arrayBuffer());
+    let password = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await BP.parseBuffer(file.name, buf, password);
+      } catch (e) {
+        if (e.code === "NEED_PASSWORD") {
+          const pw = await askPassword();
+          if (!pw) throw new Error("已取消：这个包需要密码");
+          password = pw;
+          continue;
+        }
+        if (e.code === "PASSWORD_WRONG") {
+          password = null;
+          const pw = await askPassword("密码不对，再试一次。「微信支付」公众号的那条通知里有解压码。");
+          if (!pw) throw new Error("已取消：密码不对");
+          password = pw;
+          continue;
+        }
+        throw e;
+      }
+    }
+    throw new Error("密码试了三次都不对，可以先去「文件」里手动解压再选 csv");
+  }
+
   /* ---------------- 导入 ---------------- */
   async function importFiles(files) {
     if (!files || !files.length) return;
@@ -294,8 +351,7 @@
 
     for (const file of files) {
       try {
-        const buf = new Uint8Array(await file.arrayBuffer());
-        const { results } = await BP.parseBuffer(file.name, buf);
+        const { results } = await parseWithPassword(file);
         let fileAdded = 0;
         for (const r of results) {
           for (const t of r.transactions) {

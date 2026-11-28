@@ -152,3 +152,12 @@ body {
   .tabbar button svg { width: 17px; height: 17px; }
   .head { margin-top: 0; }
 }
+
+/* 密码弹窗 */
+.modal { position: fixed; inset: 0; z-index: 60; background: rgba(20, 26, 40, .45); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.modal[hidden] { display: none; }
+.modal-card { background: #fff; border-radius: 18px; padding: 20px; width: 100%; max-width: 380px; box-shadow: 0 20px 60px rgba(20, 26, 40, .25); }
+.modal-title { font-size: 16px; font-weight: 650; }
+.pw-input { width: 100%; font: inherit; font-size: 16px; border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; margin: 12px 0 16px; outline: none; }
+.pw-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(61, 110, 240, .12); }
+.modal-actions { display: flex; gap: 10px; justify-content: flex-end; }
